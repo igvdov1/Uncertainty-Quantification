@@ -234,7 +234,8 @@ def record_features(r: dict, nli: NLI, aligner, gen: Generator, rouge) -> dict[s
         out["franq_lexsim"] = lexical_similarity(samples, rouge)
     else:
         out.update({k: float("nan") for k in ("franq_se", "franq_eigv", "franq_degmat", "franq_lexsim")})
-    out["franq_paramprob"] = gen.parametric_nll(r["question"], r["greedy_tokens"], r["prompt_version"])
+    out["franq_paramprob"] = (gen.parametric_nll(r["question"], r["greedy_tokens"], r["prompt_version"])
+                              if gen is not None else float("nan"))
     return out
 
 
@@ -251,7 +252,8 @@ def cmd_run(args) -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     nli = NLI(args.nli_model, device)
     aligner = load_alignscorer(args.franq_repo, device, args.cache_dir)
-    gen = Generator(args.generator)
+    # без Llama (карта < 24 ГБ): ParametricProb = NaN, остальные компоненты считаются
+    gen = None if args.no_paramprob else Generator(args.generator)
     rouge = rouge_scorer.RougeScorer(["rougeL"], use_stemmer=True)
     with open(args.out, "a") as fout:
         for n, r in enumerate(todo):
@@ -284,6 +286,8 @@ def main() -> None:
                    help="rag_uncertainty/sequence_level — оттуда берётся код AlignScore авторов FRANQ")
     p.add_argument("--cache-dir", default=None, help="куда скачать чекпойнт AlignScore (по умолчанию кэш torch.hub)")
     p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--no-paramprob", action="store_true",
+                   help="не загружать Llama: без ParametricProb (влезает в 16 ГБ; нет композиции claim-конфига)")
     p.set_defaults(fn=cmd_run)
     args = parser.parse_args()
     args.fn(args)

@@ -4,6 +4,8 @@
 # Запуск из architect_folder/ (на поде, где лежит dump_full.jsonl), GPU >= 24 ГБ, ~30–60 минут.
 #   export HF_HOME=/workspace/hf_cache   (там токен HF и Llama)
 #   bash scripts/run_franq.sh
+# Карта 16 ГБ: NO_PARAMPROB=1 bash scripts/run_franq.sh — без Llama и компонента ParametricProb
+# (выпадает только композиция «claim-конфиг»; остальным ~4 ГБ видеопамяти).
 # Резюмируется: при обрыве запустить ещё раз. Лог: franq_log.txt
 set -euo pipefail
 MODEL="${MODEL:-meta-llama/Llama-3.1-8B-Instruct}"
@@ -26,6 +28,7 @@ log "3/4 компоненты: AlignScore, SE, EigV, DegMat, LexSim, MaxNLI, Par
 for a in 1 2 3; do
     run python -m dump_assembly.franq run --input franq_input.jsonl --out franq_features.jsonl \
         --generator "$MODEL" --franq-repo rag_uncertainty/sequence_level --cache-dir "${HF_HOME:-$HOME/.cache}/alignscore" \
+        ${NO_PARAMPROB:+--no-paramprob} \
         && break
     echo "  попытка $a упала, перезапуск — готовое не пересчитывается" | tee -a franq_log.txt; sleep 20
 done

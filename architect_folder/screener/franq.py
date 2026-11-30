@@ -131,7 +131,8 @@ def franq_report(table: dict[str, np.ndarray], risk: dict[str, np.ndarray], labe
     риск-ориентированные (для наших сигналов). Train = dev, оценка = test."""
     if P_FAITH not in table:
         return {"missing": "нет franq_features.jsonl в --sidecar"}
-    comps = [c for c in COMPONENTS if c in table]
+    # компонент, не посчитанный вовсе (например ParametricProb при --no-paramprob), выпадает целиком
+    comps = [c for c in COMPONENTS if c in table and not np.isnan(table[c]).all()]
     ok = (aux["form"] == "short") & (labels >= 0) & ~np.isnan(table[P_FAITH])
     for c in comps:
         ok &= ~np.isnan(table[c])

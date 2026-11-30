@@ -79,3 +79,12 @@ def test_franq_report_on_synthetic():
     assert any(k.startswith("наш ансамбль D") for k in rows)
     assert all(0 <= v["auroc"] <= 1 for v in rows.values())
     assert "vs_main" in rows["наш: len_norm_rag"]
+
+
+def test_franq_report_without_paramprob():
+    recs = synthetic.generate_synthetic_dataset(n=200, seed=2)
+    for i, r in enumerate(recs):
+        r["split"] = "dev" if i % 2 else "test"
+        r["derived"]["signals"]["franq_paramprob"] = float("nan")
+    rows = run_screener.run(recs, n_boot=20, seed=0, franq_cmp=True)["franq"]["factual"]["rows"]
+    assert franq.MAIN in rows and not any("ParamProb" in k for k in rows)
