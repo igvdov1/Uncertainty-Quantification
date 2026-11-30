@@ -229,6 +229,11 @@ def make_record(rng: np.random.Generator, qid: str, split: str) -> dict:
                 "verbalized_conf_raw_rag": sig["verbalized_conf_rag"]})
     dsig.update({f"{k.replace('nli_', 'nli_q_').replace('ncp_', 'ncp_q_')}": dsig[k] for k in (
         "selfcheck_nli_rag", "selfcheck_nli_cb", "ncp_rag", "ncp_cb", "ncp_cross")})
+    # компоненты FRANQ (dump_assembly/franq.py) — из уже сгенерированных величин, без rng
+    dsig.update({"franq_alignscore": sig["alignscore"], "franq_se": sig["semantic_entropy_rag"],
+                 "franq_eigv": 1 + 3 * dsig["selfcheck_nli_rag"], "franq_degmat": dsig["selfcheck_nli_rag"] / 2,
+                 "franq_lexsim": -dsig["ncp_rag"], "franq_msp": 5 * dsig["ccp_rag"],
+                 "franq_maxnli_ccp": -sig["p_true_rag"], "franq_paramprob": 5 * dsig["ccp_cb"]})
     dsig.update({"ccp_word_rag": dsig["ccp_rag"], "ccp_word_cb": dsig["ccp_cb"], "ccp_word_mean_rag": dsig["ccp_mean_rag"],
                  "ccp_first_rag": dsig["ccp_rag"], "ccp_first_cb": dsig["ccp_cb"], "ccp_word_diff": dsig["ccp_diff"]})
     return record

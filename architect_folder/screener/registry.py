@@ -470,6 +470,15 @@ CARD_SPECS: list[SignalSpec] = FREE_CARD_SPECS + [
     SignalSpec("hack_dontknow", _derived("hack_dontknow"), False, "uncertainty"),
     SignalSpec("src_entropy", _derived("src_entropy"), False, "uncertainty"),
     SignalSpec("src_given_sem", _derived("src_given_sem"), False, "uncertainty"),
+    # компоненты FRANQ (dump_assembly/franq.py; формула и сравнение — screener/franq.py)
+    SignalSpec("franq_alignscore", _derived("franq_alignscore"), False, "confidence"),
+    SignalSpec("franq_se", _derived("franq_se"), False, "uncertainty"),
+    SignalSpec("franq_eigv", _derived("franq_eigv"), False, "uncertainty"),
+    SignalSpec("franq_degmat", _derived("franq_degmat"), False, "uncertainty"),
+    SignalSpec("franq_lexsim", _derived("franq_lexsim"), False, "uncertainty"),
+    SignalSpec("franq_msp", _derived("franq_msp"), False, "uncertainty"),
+    SignalSpec("franq_maxnli_ccp", _derived("franq_maxnli_ccp"), False, "uncertainty"),
+    SignalSpec("franq_paramprob", _derived("franq_paramprob"), False, "uncertainty"),
     # lettucedetect-lightweight
     SignalSpec("lettuce_max", _derived("lettuce_max"), False, "uncertainty"),
     SignalSpec("lettuce_mean", _derived("lettuce_mean"), False, "uncertainty"),

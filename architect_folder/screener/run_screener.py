@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import bootstrap, calibration, card_report, correlation, metrics, refusal, registry, schema, synthesis, task_dependent
+from . import bootstrap, calibration, card_report, franq, correlation, metrics, refusal, registry, schema, synthesis, task_dependent
 
 TARGETS = ("faithful", "factual")
 EXCLUDED = -1  # метка исключена из оценки (см. --faithful-exclude-refusals)
@@ -223,7 +223,8 @@ def cache_key(input_path: Path, sidecars: list[Path], faithful_exclude_refusals:
 
 def run(records_iter, n_boot: int = 1000, seed: int = 0, faithful_exclude_refusals: bool = False,
         cards: bool = False, calibrate: bool = False, built: tuple | None = None,
-        cards_only: list[str] | None = None, synth: bool = False, task_dep: bool = False) -> dict:
+        cards_only: list[str] | None = None, synth: bool = False, task_dep: bool = False,
+        franq_cmp: bool = False) -> dict:
     """built — готовый результат build_signal_table_and_claims (из кэша);
     тогда records_iter не читается."""
     if built is None:
@@ -274,6 +275,8 @@ def run(records_iter, n_boot: int = 1000, seed: int = 0, faithful_exclude_refusa
         if calibrate else None,
         "synthesis": {t: synthesis.run_synthesis(risk, l, aux, n_boot=n_boot, seed=seed)
                       for t, l in labels_by_target.items()} if synth else None,
+        "franq": {"factual": franq.franq_report(table, risk, labels_by_target["factual"], aux, n_boot=n_boot, seed=seed)}
+        if franq_cmp else None,
         "task_dependent": {t: task_dependent.task_dependent_report(risk, l, sources, n_boot=n_boot, seed=seed,
                                                                  pop_bin=aux.get("pop_bin"))
                            for t, l in labels_by_target.items()} if task_dep else None,
@@ -319,6 +322,9 @@ def _print_report(result: dict) -> None:
         print(f"\n!!! ПОДОЗРЕНИЕ НА УТЕЧКУ МЕТКИ: target={target}, {name} auroc={a:.3f} — "
               f"проверьте, не посчитана ли метка из этого сигнала")
 
+    for target, res in (result.get("franq") or {}).items():
+        franq.print_franq(target, res)
+
     for target, res in (result.get("task_dependent") or {}).items():
         task_dependent.print_task_dependent(target, res)
 
@@ -353,6 +359,9 @@ def main() -> None:
                         help="кэш таблицы сигналов: повторный запуск с тем же дампом/sidecar не перечитывает дамп")
     parser.add_argument("--task-dependent", action="store_true",
                         help="task-dependent-reliance-modifier: AUROC сигналов по источникам (screener/task_dependent.py)")
+    parser.add_argument("--franq", action="store_true",
+                        help="FRANQ-бейзлайн (нужен --sidecar franq_features.jsonl) против наших сигналов, "
+                             "screener/franq.py")
     parser.add_argument("--synthesis", action="store_true",
                         help="ансамбли сигналов с честной CV-оценкой (screener/synthesis.py)")
     parser.add_argument("--cards-only", nargs="+", default=None,
@@ -394,7 +403,7 @@ def main() -> None:
     result = run(records_iter, n_boot=args.n_boot, seed=args.seed,
                  faithful_exclude_refusals=args.faithful_exclude_refusals, cards=args.cards,
                  calibrate=args.calibration, built=built, cards_only=args.cards_only, synth=args.synthesis,
-                 task_dep=args.task_dependent)
+                 task_dep=args.task_dependent, franq_cmp=args.franq)
     if args.exclude_refusals:
         print(f"--exclude-refusals: выкинуто short-form отказов: {dropped.get('n', 'из кэша — см. первый прогон')}")
     _print_report(result)
