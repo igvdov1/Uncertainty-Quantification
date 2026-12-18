@@ -182,8 +182,12 @@ class Decomposition:
         E = self.hE.predict(mat(F, self.eps_cols)[idx])
         return M, C, E
 
-    def predict(self, F: dict, idx):
-        """-> P(верно), разложение риска (len(idx), 5), узлы."""
+    def predict(self, F: dict, idx, variant: str = "v1"):
+        """-> P(верно), разложение риска (len(idx), 5), узлы.
+
+        v1 — строгая формула. v2 — исправленная по коэффициентам сборки: на «согласии»
+        M и (1 − eps) — два свидетельства одного ответа, P = σ(logit M + logit(1 − eps));
+        на «ниоткуда» вместо константы q — C(1 − eps). Доли причин — из v1, отмасштабированы на риск v2."""
         M, C, E = self.nodes(F, idx)
         r = F["route"][idx]
         a, b, n = (r == "a").astype(float), (r == "b").astype(float), (r == "n").astype(float)
@@ -191,6 +195,11 @@ class Decomposition:
         terms = np.column_stack([a * (1 - M) * C, b * (1 - C) * M, (a + b) * (1 - M) * (1 - C), b * C * E,
                                  n * (1 - self.q) * np.ones_like(M)])
         assert np.allclose(terms.sum(1), 1 - p, atol=1e-9)
+        if variant == "v2":
+            pa = 1 / (1 + np.exp(-(_logit(M) + _logit(1 - E))))
+            p = a * pa + (b + n) * C * (1 - E)
+            tot = terms.sum(1, keepdims=True)
+            terms = np.where(tot > 0, terms / np.where(tot > 0, tot, 1), 0) * (1 - p)[:, None]
         return p, terms, (M, C, E)
 
 
@@ -365,8 +374,10 @@ def run(args):
                 and not np.isnan(F[k][np.r_[dev, test]]).any() and np.std(F[k][test]) > 0]
     p_st, st_coef = stacked_predict(F, dev, test)
     R["stacked_coefs"] = st_coef
+    p_v2, _, _ = model.predict(F, test, "v2")
     cmp_ = {
         "Разложение (наш прототип)": risk_dec,
+        "Исправленная формула v2": 1 - p_v2,
         "Разложение: узлы + обучаемая сборка по маршрутам": 1 - p_st,
         "NLL (линейка)": F["len_norm_rag"][test],
         "TAD": F["tad"][test],
@@ -390,9 +401,21 @@ def run(args):
         else:
             say(f"{name:55s} {a:.3f}")
         R["auroc"][name] = row
-    R["ece_p_correct"] = {"decomposition": ece(p, yt.astype(float)),
+    say("\n## AUROC внутри маршрутов (test)")
+    R["within_route"] = {}
+    rt = F["route"][test]
+    for rr, nm in (("a", "согласие"), ("b", "из пассажей"), ("n", "ниоткуда")):
+        I = rt == rr
+        row = {"n": int(I.sum()), "strict": metrics.auroc(risk_dec[I], yt[I]), "v2": metrics.auroc(1 - p_v2[I], yt[I]),
+               "stacked": metrics.auroc(1 - p_st[I], yt[I]), "M": metrics.auroc(1 - M[I], yt[I]),
+               "C": metrics.auroc(1 - C[I], yt[I]), "eps": metrics.auroc(E[I], yt[I])}
+        R["within_route"][rr] = row
+        say(f"{nm:12s} n={row['n']:4d}  " + "  ".join(f"{k} {v:.3f}" for k, v in row.items() if k != "n"))
+    R["ece_p_correct"] = {"decomposition": ece(p, yt.astype(float)), "v2": ece(p_v2, yt.astype(float)),
+                          "stacked": ece(p_st, yt.astype(float)),
                           "flat": ece(flat_predict(F, feats_all, dev, test), yt.astype(float))}
-    say(f"ECE P(верно): разложение {R['ece_p_correct']['decomposition']:.3f}, "
+    say(f"ECE P(верно): разложение {R['ece_p_correct']['decomposition']:.3f}, v2 {R['ece_p_correct']['v2']:.3f}, "
+        f"сборка {R['ece_p_correct']['stacked']:.3f}, "
         f"плоская {R['ece_p_correct']['flat']:.3f}")
 
     say("\n## По источникам (AUROC test)")
@@ -436,17 +459,28 @@ def run(args):
     R["learning_curve"] = {}
     for n_per in args.sizes:
         rows = {"decomposition": [], "stacked": [], "flat": []}
+        deltas, sig = [], 0
         for seed in range(1 if n_per >= 10_000 else args.n_seeds):
             tr = subsample(dev, F["source"], n_per, np.random.default_rng(seed))
             pd_, _, _ = Decomposition(seed, eps_nt).fit(F, tr).predict(F, test)
             rows["decomposition"].append(metrics.auroc(1 - pd_, yt))
-            rows["stacked"].append(metrics.auroc(1 - stacked_predict(F, tr, test, seed, eps_nt)[0], yt))
-            rows["flat"].append(metrics.auroc(1 - flat_predict(F, feats_nt, tr, test), yt))
+            s_st = 1 - stacked_predict(F, tr, test, seed, eps_nt)[0]
+            s_fl = 1 - flat_predict(F, feats_nt, tr, test)
+            rows["stacked"].append(metrics.auroc(s_st, yt))
+            rows["flat"].append(metrics.auroc(s_fl, yt))
+            bs = bootstrap.paired_bootstrap(s_st, s_fl, yt, metrics.auroc, n_boot=args.n_boot_lc, seed=seed)
+            deltas.append([bs["point_diff"], bs["ci_low"], bs["ci_high"]])
+            sig += bs["ci_low"] > 0
         lbl = "весь dev" if n_per >= 10_000 else f"{n_per}/источник"
         R["learning_curve"][lbl] = {k: [float(np.mean(v)), float(np.std(v))] for k, v in rows.items()}
+        d = np.array(deltas)
+        R["learning_curve"][lbl]["stacked_minus_flat"] = {"mean": float(d[:, 0].mean()), "ci_low_mean": float(d[:, 1].mean()),
+                                                          "ci_high_mean": float(d[:, 2].mean()),
+                                                          "seeds_significant": int(sig), "n_seeds": len(d)}
         say(f"{lbl:14s} разложение {np.mean(rows['decomposition']):.3f}±{np.std(rows['decomposition']):.3f}  "
             f"сборка {np.mean(rows['stacked']):.3f}±{np.std(rows['stacked']):.3f}  "
-            f"плоская {np.mean(rows['flat']):.3f}±{np.std(rows['flat']):.3f}")
+            f"плоская {np.mean(rows['flat']):.3f}±{np.std(rows['flat']):.3f}  | сборка − плоская "
+            f"{d[:, 0].mean():+.3f} [{d[:, 1].mean():+.3f}, {d[:, 2].mean():+.3f}], значимо в {sig}/{len(d)} подвыборках")
 
     # --- примеры
     say("\n## Примеры для слайдов")
@@ -485,8 +519,9 @@ def main():
     ap.add_argument("--cache-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--n-boot", type=int, default=1000)
+    ap.add_argument("--n-boot-lc", type=int, default=500, help="бутстрап на каждую подвыборку кривой обучения")
     ap.add_argument("--n-seeds", type=int, default=10)
-    ap.add_argument("--examples", nargs="*", default=["popqa_12558", "triviaqa_2781", "nq_1168", "popqa_6462"],
+    ap.add_argument("--examples", nargs="*", default=["popqa_12558", "triviaqa_2781", "nq_1898", "popqa_6462"],
                     help="qid примеров для слайдов (с чистым gold); иначе — самый уверенный по каждой причине")
     ap.add_argument("--sizes", type=int, nargs="+", default=[50, 100, 200, 400, 10_000])
     run(ap.parse_args())

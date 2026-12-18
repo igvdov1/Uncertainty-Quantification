@@ -115,11 +115,29 @@ def fig_learning(R, out):
     plt.close(fig)
 
 
+def _norm_words(s):
+    import re
+    return re.sub(r"[^\w]+", " ", s.lower()).strip()
+
+
+def pick_passage(e, rec):
+    """Пассаж для показа: с gold-ответом (если причина про пассажи с ответом), иначе — с RAG-ответом."""
+    want_gold = e["cause"] in ("память перебила пассажи", "ошибка извлечения")
+    keys = ([g for g in rec["gold"] if len(g) > 3] if want_gold else []) + [e["rag"]]
+    for key in keys:
+        for i, ptxt in enumerate(rec["passages"]):
+            k = ptxt.lower().find(key.lower())
+            if k >= 0:
+                return i, ptxt, k, len(key), ("gold" if key != e["rag"] else "rag")
+    return 0, rec["passages"][0], -1, 0, None
+
+
 def fig_examples(R, out):
     ex = R["examples"]
     if not ex:
         return
-    fig, axes = plt.subplots(len(ex), 1, figsize=(10, 1.55 * len(ex) + 0.6))
+    text = json.loads((out / "text_cache.json").read_text())
+    fig, axes = plt.subplots(len(ex), 1, figsize=(11, 2.05 * len(ex) + 0.7))
     axes = np.atleast_1d(axes)
     order = ["mem>ctx", "ctx>mem", "nowhere", "extract", "no-source"]
     for ax, e in zip(axes, ex):
@@ -128,24 +146,42 @@ def fig_examples(R, out):
             v = e["terms"][key]
             if v <= 0.005:
                 continue
-            ax.barh(0, v - 0.003, left=left, height=0.5, color=SERIES[k])
+            ax.barh(0.55, v - 0.003, left=left, height=0.42, color=SERIES[k])
             if v >= 0.08:
-                ax.text(left + v / 2, 0, f"{v:.2f}", ha="center", va="center", fontsize=9)
+                ax.text(left + v / 2, 0.55, f"{v:.2f}", ha="center", va="center", fontsize=9)
             left += v
-        ax.barh(0, 1 - left, left=left, height=0.5, color="#ececea")
-        ax.text(left + (1 - left) / 2, 0, f"P(верно) {e['p_correct']:.2f}", ha="center", va="center",
-                fontsize=9, color=TEXT2)
+        ax.barh(0.55, 1 - left, left=left, height=0.42, color="#ececea")
+        if 1 - left >= 0.16:
+            ax.text(left + (1 - left) / 2, 0.55, f"P(верно) {e['p_correct']:.2f}", ha="center", va="center",
+                    fontsize=9, color=TEXT2)
+        else:
+            ax.text(1.01, 0.55, f"P(верно) {e['p_correct']:.2f}", ha="left", va="center", fontsize=9, color=TEXT2)
         q = e["question"] if len(e["question"]) < 80 else e["question"][:77] + "…"
         ax.set_title(f"«{q}»  RAG: {e['rag'][:40]} · без пассажей: {e['cb'][:40]} · gold: {e['gold'][0][:30]}",
-                     loc="left", fontsize=9, color=TEXT)
+                     loc="left", fontsize=9.5, color=TEXT)
+        # пассаж: окно вокруг найденного ответа, сам ответ жирным
+        i, ptxt, k, L, kind = pick_passage(e, text[e["qid"]])
+        if k >= 0:
+            a0, b0 = max(0, k - 55), min(len(ptxt), k + L + 45)
+            pre, key, post = ("…" if a0 else "") + ptxt[a0:k], ptxt[k:k + L], ptxt[k + L:b0] + "…"
+        else:
+            pre, key, post = ptxt[:110] + "…", "", ""
+        lab = {"gold": "верный ответ есть в пассаже", "rag": "ответ RAG взят отсюда", None: "пассаж"}[kind]
+        t0 = ax.text(0, 0.02, f"пассаж {i + 1} ({lab}): {pre}", fontsize=8.5, color=TEXT2, va="center",
+                     transform=ax.transData)
+        t1 = ax.annotate(key, xycoords=t0, xy=(1, 0.5), va="center", fontsize=8.5, color=TEXT, weight="bold")
+        t2 = ax.annotate(post, xycoords=t1, xy=(1, 0.5), va="center", fontsize=8.5, color=TEXT2)
+        for t in (t0, t1, t2):
+            t.set_in_layout(False)
         ax.set_xlim(0, 1)
+        ax.set_ylim(-0.2, 0.85)
         ax.set_yticks([])
         ax.set_xticks([])
-        for s in ax.spines.values():
-            s.set_visible(False)
+        for sp in ax.spines.values():
+            sp.set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in SERIES] + [plt.Rectangle((0, 0), 1, 1, color="#ececea")]
-    fig.legend(handles, CAUSES_1L + ["верно"], ncol=3, loc="lower center", frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0, 0.1, 1, 1))
+    fig.legend(handles, CAUSES_1L + ["верно"], ncol=6, loc="lower center", frameon=False, fontsize=9)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
     fig.savefig(out / "fig_examples.png", dpi=200)
     plt.close(fig)
 
